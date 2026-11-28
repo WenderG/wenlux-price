@@ -92,6 +92,18 @@ export interface MaintenanceRecord {
   notes?: string
 }
 
+export interface MarketReference {
+  id?: number
+  service: string
+  competitor: string
+  location?: string
+  price: number
+  unit: string
+  source?: string
+  date: string
+  notes?: string
+}
+
 export interface PlanningSettings {
   key: 'main'
   monthlyRemuneration: number
@@ -113,6 +125,7 @@ class WenLuxDatabase extends Dexie {
   transactions!: Table<Transaction, number>
   planningSettings!: Table<PlanningSettings, string>
   maintenance!: Table<MaintenanceRecord, number>
+  marketReferences!: Table<MarketReference, number>
 
   constructor() {
     super('WenLuxPriceDB')
@@ -196,6 +209,19 @@ class WenLuxDatabase extends Dexie {
       planning: 'id',
       planningSettings: '&key',
       maintenance: '++id, equipmentId, type, status, scheduledDate, completedDate',
+    })
+
+    // Versão 6: referências de preços para análise manual de mercado.
+    this.version(6).stores({
+      equipment: '++id, name, category',
+      expenses: '++id, description, category, type, date',
+      services: '++id, name, category',
+      budgets: '++id, client, status, date',
+      transactions: '++id, description, type, category, date, budgetId',
+      planning: 'id',
+      planningSettings: '&key',
+      maintenance: '++id, equipmentId, type, status, scheduledDate, completedDate',
+      marketReferences: '++id, service, competitor, date, unit',
     })
   }
 }

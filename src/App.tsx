@@ -9,10 +9,13 @@ import MaintenancePage from './modules/maintenance/MaintenancePage'
 import ExpensesPage from './modules/expenses/ExpensesPage'
 import FinancePage from './modules/finance/FinancePage'
 import DashboardPage from './modules/dashboard/DashboardPage'
+import MarketPage from './modules/market/MarketPage'
+import ReportsPage from './modules/reports/ReportsPage'
+import SettingsPage from './modules/settings/SettingsPage'
 import {
   LayoutDashboard, Calculator, BriefcaseBusiness, Wallet, Package,
-  Wrench, ChartNoAxesCombined, Settings, Menu, Bell, Plus, FileText, History,
-  TrendingUp, TrendingDown, CircleDollarSign, Target,
+  Wrench, ChartNoAxesCombined, Menu, Bell, FileText, History,
+  Target, FileBarChart, DatabaseBackup,
 } from 'lucide-react'
 
 const navigation = [
@@ -26,6 +29,8 @@ const navigation = [
   { name: 'Orçamentos', icon: FileText },
   { name: 'Movimentações', icon: History },
   { name: 'Análise de mercado', icon: ChartNoAxesCombined },
+  { name: 'Relatórios e auditoria', icon: FileBarChart },
+  { name: 'Backup e configurações', icon: DatabaseBackup },
 ]
 
 function App() {
@@ -87,18 +92,8 @@ function App() {
           })}
         </nav>
 
-        <div className="mt-auto space-y-2">
-          <button
-            onClick={() => setActivePage('Configurações')}
-            className="flex w-full items-center gap-3 rounded-xl p-3 text-sm text-gray-400 hover:bg-white/5"
-          >
-            <Settings size={19} />
-            {sidebarOpen && 'Configurações'}
-          </button>
-
-          <div className="border-t border-white/5 pt-4 text-xs text-gray-600">
-            {sidebarOpen && 'WenLux Pricer • v0.3.6'}
-          </div>
+        <div className="mt-auto border-t border-white/5 pt-4 text-xs text-gray-600">
+          {sidebarOpen && 'WenLux Pricer • v1.0.0'}
         </div>
       </aside>
 
@@ -148,6 +143,12 @@ function App() {
             <ServicesPage />
           ) : activePage === 'Metas e planejamento' ? (
             <PlanningPage />
+          ) : activePage === 'Análise de mercado' ? (
+            <MarketPage />
+          ) : activePage === 'Relatórios e auditoria' ? (
+            <ReportsPage />
+          ) : activePage === 'Backup e configurações' ? (
+            <SettingsPage />
           ) : (
             <div className="rounded-2xl border border-white/5 bg-[#111827] p-8">
               <h2 className="text-xl font-bold text-white">{activePage}</h2>
@@ -158,31 +159,6 @@ function App() {
           )}
         </section>
       </main>
-    </div>
-  )
-}
-
-function MetricCard({
-  title,
-  value,
-  description,
-  icon,
-}: {
-  title: string
-  value: string
-  description: string
-  icon: React.ReactNode
-}) {
-  return (
-    <div className="rounded-2xl border border-white/5 bg-[#111827] p-5">
-      <div className="mb-5 flex items-center justify-between">
-        <p className="text-sm text-gray-400">{title}</p>
-        <div className="rounded-lg bg-violet-500/10 p-2 text-violet-300">
-          {icon}
-        </div>
-      </div>
-      <h3 className="text-2xl font-bold text-white">{value}</h3>
-      <p className="mt-2 text-xs text-gray-500">{description}</p>
     </div>
   )
 }
