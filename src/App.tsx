@@ -1,3 +1,4 @@
+
 import { useEffect, useState, type ComponentType } from 'react'
 import ErrorBoundary from './components/ErrorBoundary'
 import BudgetsPage from './modules/budgets/BudgetsPage'
@@ -35,15 +36,15 @@ const navigation = [
 
 /** Telas disponíveis, por nome de navegação. */
 const pages: Record<string, ComponentType> = {
-  'Dashboard': DashboardPage,
-  'Precificação': PricingPage,
-  'Serviços': ServicesPage,
+  Dashboard: DashboardPage,
+  Precificação: PricingPage,
+  Serviços: ServicesPage,
   'Metas e planejamento': PlanningPage,
-  'Despesas': ExpensesPage,
-  'Equipamentos': EquipmentPage,
-  'Manutenção': MaintenancePage,
-  'Orçamentos': BudgetsPage,
-  'Movimentações': FinancePage,
+  Despesas: ExpensesPage,
+  Equipamentos: EquipmentPage,
+  Manutenção: MaintenancePage,
+  Orçamentos: BudgetsPage,
+  Movimentações: FinancePage,
   'Análise de mercado': MarketPage,
   'Relatórios e auditoria': ReportsPage,
   'Backup e configurações': SettingsPage,
@@ -56,9 +57,12 @@ function App() {
   useEffect(() => {
     const handleNavigation = (event: Event) => {
       const page = (event as CustomEvent<string>).detail
-      // Só navega para telas conhecidas (ignora eventos com valores inesperados).
-      if (typeof page === 'string' && Object.hasOwn(pages, page)) setActivePage(page)
+      // Só navega para telas conhecidas.
+      if (typeof page === 'string' && Object.hasOwn(pages, page)) {
+        setActivePage(page)
+      }
     }
+
     window.addEventListener('wenlux:navigate', handleNavigation)
     return () => window.removeEventListener('wenlux:navigate', handleNavigation)
   }, [])
@@ -145,7 +149,7 @@ function App() {
         </header>
 
         <section className="p-6 md:p-10">
-          {/* key: ao trocar de tela o boundary é recriado, então um erro não "trava" a navegação. */}
+          {/* Um erro em uma tela não deve travar a navegação. */}
           <ErrorBoundary key={activePage}>
             <ActivePage />
           </ErrorBoundary>

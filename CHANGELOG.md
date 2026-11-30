@@ -31,6 +31,7 @@
 - 29 testes automatizados (`npm test`) cobrindo precificação, depreciação, parsing, datas, CSV e backup (inclui adulteração, senha errada e registros maliciosos).
 - Removidos arquivos mortos (`App.css`, `src/assets`, `utils/pricing.ts`); `.gitattributes` para finais de linha consistentes; `engines` no `package.json`.
 
+=======
 ## v1.0.0
 - Primeira versão consolidada.
 - Adicionada análise de mercado com CRUD de referências manuais e comparação simples.
