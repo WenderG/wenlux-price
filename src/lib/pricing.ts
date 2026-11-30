@@ -1,127 +1,219 @@
-import type { Equipment, PlanningSettings, Service, ServiceLevel } from '../database/db'
+/**
+ * Regras de precificação — fonte única de verdade.
+ * (Antes existiam src/lib/pricing.ts e src/utils/pricing.ts com lógicas divergentes
+ * e cópias de getEquipmentHourlyCost em três telas.)
+ */
+import type {
+  Equipment,
+  EquipmentUsage,
+  PlanningSettings,
+  Service,
+  ServiceStage,
+} from '../database/db.ts'
 
-const LEVEL_PREMIUM: Record<ServiceLevel, number> = {
-  low: 0,
-  medium: 0.05,
-  high: 0.15,
+export const DEFAULT_PLANNING_SETTINGS: PlanningSettings = {
+  key: 'main',
+  monthlyRemuneration: 0,
+  minimumRemunerationReference: 0,
+  productiveHoursPerMonth: 80,
+  fixedMonthlyCosts: 0,
+  monthlyProfitGoal: 0,
+  targetProfitMargin: 20,
+  taxRate: 0,
+  variableCostRate: 0,
+  updatedAt: '',
 }
 
-export function currency(value: number) {
-  return value.toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  })
+/** Máximo de horas num mês (24 h × 31 dias). */
+export const MAX_HOURS_PER_MONTH = 744
+/** Limite de sanidade para horas de uma única etapa/uso de equipamento. */
+export const MAX_STAGE_HOURS = 1000
+
+/* ───────────────────────── Mão de obra ───────────────────────── */
+
+function levelAdjustment(level: ServiceStage['complexity']): number {
+  if (level === 'high') return 0.15
+  if (level === 'medium') return 0.05
+  return 0
 }
 
-export function getEquipmentHourlyCost(item: Equipment) {
-  const productiveHours = item.productiveHoursPerMonth ?? 0
-  if (productiveHours <= 0 || item.usefulLifeMonths <= 0) return null
-
-  const monthlyDepreciation =
-    (item.purchaseValue - item.residualValue) / item.usefulLifeMonths
-
-  return monthlyDepreciation / productiveHours
+/** Os adicionais de nível são somados (não compostos): baixa 0%, média +5%, alta +15% por critério. */
+export function getStageMultiplier(stage: ServiceStage): number {
+  return 1
+    + levelAdjustment(stage.complexity)
+    + levelAdjustment(stage.specialization)
+    + levelAdjustment(stage.responsibility)
 }
 
-export function calculateServicePricing(
-  service: Service,
-  equipment: Equipment[],
-  settings: PlanningSettings,
-) {
-  const productiveHours = settings.productiveHoursPerMonth
-  const baseHourlyRemuneration =
-    productiveHours > 0
-      ? settings.monthlyRemuneration / productiveHours
-      : 0
+/** Serviços criados em versões antigas não têm etapas: gera uma etapa única equivalente. */
+export function legacyStages(service: Service): ServiceStage[] {
+  if (service.stages?.length) return service.stages
+  return [{
+    id: 'legacy-stage',
+    name: 'Execução do serviço',
+    hours: service.estimatedHours,
+    complexity: service.complexityLevel ?? 'low',
+    specialization: service.specializationLevel ?? 'low',
+    responsibility: service.responsibilityLevel ?? 'low',
+  }]
+}
 
-  const complexity = service.complexityLevel ?? 'medium'
-  const specialization = service.specializationLevel ?? 'medium'
-  const responsibility = service.responsibilityLevel ?? 'medium'
+/* ───────────────────────── Equipamentos ───────────────────────── */
 
-  // Os adicionais são somados, evitando multiplicação composta excessiva.
-  const laborAdjustment =
-    LEVEL_PREMIUM[complexity] +
-    LEVEL_PREMIUM[specialization] +
-    LEVEL_PREMIUM[responsibility]
+export function getMonthlyDepreciation(item: Equipment): number | null {
+  if (!(item.usefulLifeMonths > 0)) return null
+  const base = item.purchaseValue - item.residualValue
+  return Number.isFinite(base) && base >= 0 ? base / item.usefulLifeMonths : null
+}
 
-  const laborCost =
-    baseHourlyRemuneration *
-    service.estimatedHours *
-    (1 + laborAdjustment)
+/** Custo de depreciação por hora de uso. `null` = não foi possível calcular (dados incompletos). */
+export function getEquipmentHourlyCost(item: Equipment): number | null {
+  const hours = item.productiveHoursPerMonth ?? 0
+  const monthly = getMonthlyDepreciation(item)
+  if (monthly === null || !(hours > 0)) return null
+  return monthly / hours
+}
 
-  let equipmentCost = 0
-  let equipmentNeedsReview = false
+export interface EquipmentIssue {
+  equipmentId: number
+  name?: string
+  reason: 'missing' | 'incomplete'
+}
 
-  for (const usage of service.equipmentUsage ?? []) {
-    const item = equipment.find((entry) => entry.id === usage.equipmentId)
+export interface EquipmentCostResult {
+  cost: number
+  /** Itens que ficaram de fora do custo — o preço pode estar SUBESTIMADO. */
+  issues: EquipmentIssue[]
+}
+
+export function calculateEquipmentCost(
+  usage: EquipmentUsage[] | undefined,
+  equipmentList: Equipment[],
+): EquipmentCostResult {
+  let cost = 0
+  const issues: EquipmentIssue[] = []
+
+  for (const used of usage ?? []) {
+    const item = equipmentList.find((entry) => entry.id === used.equipmentId)
     if (!item) {
-      equipmentNeedsReview = true
+      issues.push({ equipmentId: used.equipmentId, reason: 'missing' })
       continue
     }
-
-    const hourlyCost = getEquipmentHourlyCost(item)
-    if (hourlyCost === null) {
-      equipmentNeedsReview = true
+    const hourly = getEquipmentHourlyCost(item)
+    if (hourly === null) {
+      issues.push({ equipmentId: used.equipmentId, name: item.name, reason: 'incomplete' })
       continue
     }
-
-    equipmentCost += hourlyCost * usage.hours
+    cost += hourly * used.hours
   }
+  return { cost, issues }
+}
 
-  const fixedAllocationPerHour =
-    productiveHours > 0
-      ? settings.fixedMonthlyCosts / productiveHours
-      : 0
+export function describeEquipmentIssues(issues: EquipmentIssue[]): string {
+  if (issues.length === 0) return ''
+  const names = issues.map((i) => (i.reason === 'missing'
+    ? 'equipamento excluído'
+    : `${i.name} (sem vida útil/horas produtivas)`))
+  return `Custo de equipamentos incompleto: ${names.join('; ')}.`
+}
 
-  const allocatedFixedCosts =
-    fixedAllocationPerHour * service.estimatedHours
+export interface Depreciation {
+  monthlyDepreciation: number
+  currentValue: number
+  depreciationPerHour: number | null
+}
 
-  const directCost = laborCost + equipmentCost + allocatedFixedCosts
-  const denominator =
-    1 -
-    (settings.targetProfitMargin + settings.taxRate +
-      settings.variableCostRate) / 100
+export function calculateDepreciation(item: Equipment, now: Date = new Date()): Depreciation {
+  const monthly = getMonthlyDepreciation(item) ?? 0
+  const purchased = new Date(`${item.purchaseDate}T00:00:00`)
 
-  const suggestedPrice =
-    denominator > 0 ? directCost / denominator : null
+  let elapsed = Number.isNaN(purchased.getTime())
+    ? 0
+    : (now.getFullYear() - purchased.getFullYear()) * 12 + now.getMonth() - purchased.getMonth()
+  if (!Number.isNaN(purchased.getTime()) && now.getDate() < purchased.getDate()) elapsed--
+  elapsed = Math.max(0, elapsed)
 
-  const estimatedProfit =
-    suggestedPrice === null
-      ? null
-      : suggestedPrice -
-        directCost -
-        suggestedPrice *
-          ((settings.taxRate + settings.variableCostRate) / 100)
+  const depreciable = Math.max(0, item.purchaseValue - item.residualValue)
+  const accumulated = Math.min(monthly * elapsed, depreciable)
 
   return {
-    baseHourlyRemuneration,
-    laborAdjustment,
-    laborCost,
-    equipmentCost,
-    allocatedFixedCosts,
-    directCost,
-    suggestedPrice,
-    estimatedProfit,
-    equipmentNeedsReview,
+    monthlyDepreciation: monthly,
+    currentValue: Math.max(item.residualValue, item.purchaseValue - accumulated),
+    depreciationPerHour: getEquipmentHourlyCost(item),
   }
 }
 
-export function calculateMonthlyRevenueTarget(settings: PlanningSettings, equipment: Equipment[] = []) {
-  const contributionRate =
-    1 -
-    (settings.taxRate + settings.variableCostRate) / 100
+/* ───────────────────────── Preço do serviço ───────────────────────── */
 
+export interface PriceCalculation {
+  totalHours: number
+  laborCost: number
+  fixedCostAllocation: number
+  equipmentCost: number
+  totalCost: number
+  minimumPrice: number | null
+  suggestedPrice: number | null
+  estimatedProfit: number | null
+  effectiveMargin: number | null
+  canCalculatePrice: boolean
+}
+
+export function calculateServicePrice(input: {
+  stages: ServiceStage[]
+  /** Depreciação + custos específicos do orçamento (deslocamento, materiais…). */
+  equipmentCost: number
+  settings: PlanningSettings
+}): PriceCalculation {
+  const { stages, equipmentCost, settings } = input
+  const totalHours = stages.reduce((sum, stage) => sum + stage.hours, 0)
+  const hours = settings.productiveHoursPerMonth
+
+  const hourlyRemuneration = hours > 0 ? settings.monthlyRemuneration / hours : 0
+  const hourlyFixedAllocation = hours > 0 ? settings.fixedMonthlyCosts / hours : 0
+
+  const laborCost = stages.reduce(
+    (sum, stage) => sum + stage.hours * hourlyRemuneration * getStageMultiplier(stage),
+    0,
+  )
+  const fixedCostAllocation = totalHours * hourlyFixedAllocation
+  const totalCost = laborCost + fixedCostAllocation + equipmentCost
+
+  // Tributos e custos variáveis incidem sobre o preço de venda (markup por "divisor").
+  const deductions = (settings.taxRate + settings.variableCostRate) / 100
+  const margin = settings.targetProfitMargin / 100
+  const minimumDenominator = 1 - deductions
+  const suggestedDenominator = 1 - deductions - margin
+
+  const canCalculatePrice = hours > 0
+    && settings.monthlyRemuneration > 0
+    && minimumDenominator > 0
+    && suggestedDenominator > 0
+    && totalHours > 0
+
+  const minimumPrice = canCalculatePrice ? totalCost / minimumDenominator : null
+  const suggestedPrice = canCalculatePrice ? totalCost / suggestedDenominator : null
+  const estimatedProfit = suggestedPrice === null
+    ? null
+    : suggestedPrice - totalCost - suggestedPrice * deductions
+  const effectiveMargin = suggestedPrice && estimatedProfit !== null
+    ? (estimatedProfit / suggestedPrice) * 100
+    : null
+
+  return {
+    totalHours, laborCost, fixedCostAllocation, equipmentCost, totalCost,
+    minimumPrice, suggestedPrice, estimatedProfit, effectiveMargin, canCalculatePrice,
+  }
+}
+
+/**
+ * Faturamento mensal de referência: remuneração + custos fixos + meta de lucro,
+ * corrigidos pelos tributos/custos variáveis. A depreciação de equipamentos
+ * é tratada à parte (por serviço), como explica a tela de Planejamento.
+ */
+export function calculateMonthlyRevenueReference(settings: PlanningSettings): number | null {
+  const contributionRate = 1 - (settings.taxRate + settings.variableCostRate) / 100
   if (contributionRate <= 0) return null
-
-  const monthlyEquipmentDepreciation = equipment.reduce((total, item) => {
-    if (item.usefulLifeMonths <= 0) return total
-    return total + (item.purchaseValue - item.residualValue) / item.usefulLifeMonths
-  }, 0)
-
   return (
-    settings.monthlyRemuneration +
-    settings.fixedMonthlyCosts +
-    monthlyEquipmentDepreciation +
-    settings.monthlyProfitGoal
+    settings.monthlyRemuneration + settings.fixedMonthlyCosts + settings.monthlyProfitGoal
   ) / contributionRate
 }

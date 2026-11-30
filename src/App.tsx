@@ -1,5 +1,5 @@
-
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ComponentType } from 'react'
+import ErrorBoundary from './components/ErrorBoundary'
 import BudgetsPage from './modules/budgets/BudgetsPage'
 import EquipmentPage from './modules/equipment/EquipmentPage'
 import ServicesPage from './modules/services/ServicesPage'
@@ -9,10 +9,13 @@ import MaintenancePage from './modules/maintenance/MaintenancePage'
 import ExpensesPage from './modules/expenses/ExpensesPage'
 import FinancePage from './modules/finance/FinancePage'
 import DashboardPage from './modules/dashboard/DashboardPage'
+import MarketPage from './modules/market/MarketPage'
+import ReportsPage from './modules/reports/ReportsPage'
+import SettingsPage from './modules/settings/SettingsPage'
 import {
   LayoutDashboard, Calculator, BriefcaseBusiness, Wallet, Package,
-  Wrench, ChartNoAxesCombined, Settings, Menu, Bell, Plus, FileText, History,
-  TrendingUp, TrendingDown, CircleDollarSign, Target,
+  Wrench, ChartNoAxesCombined, Menu, Bell, FileText, History,
+  Target, FileBarChart, DatabaseBackup,
 } from 'lucide-react'
 
 const navigation = [
@@ -26,7 +29,25 @@ const navigation = [
   { name: 'Orçamentos', icon: FileText },
   { name: 'Movimentações', icon: History },
   { name: 'Análise de mercado', icon: ChartNoAxesCombined },
+  { name: 'Relatórios e auditoria', icon: FileBarChart },
+  { name: 'Backup e configurações', icon: DatabaseBackup },
 ]
+
+/** Telas disponíveis, por nome de navegação. */
+const pages: Record<string, ComponentType> = {
+  'Dashboard': DashboardPage,
+  'Precificação': PricingPage,
+  'Serviços': ServicesPage,
+  'Metas e planejamento': PlanningPage,
+  'Despesas': ExpensesPage,
+  'Equipamentos': EquipmentPage,
+  'Manutenção': MaintenancePage,
+  'Orçamentos': BudgetsPage,
+  'Movimentações': FinancePage,
+  'Análise de mercado': MarketPage,
+  'Relatórios e auditoria': ReportsPage,
+  'Backup e configurações': SettingsPage,
+}
 
 function App() {
   const [activePage, setActivePage] = useState('Dashboard')
@@ -35,11 +56,14 @@ function App() {
   useEffect(() => {
     const handleNavigation = (event: Event) => {
       const page = (event as CustomEvent<string>).detail
-      if (typeof page === 'string') setActivePage(page)
+      // Só navega para telas conhecidas (ignora eventos com valores inesperados).
+      if (typeof page === 'string' && Object.hasOwn(pages, page)) setActivePage(page)
     }
     window.addEventListener('wenlux:navigate', handleNavigation)
     return () => window.removeEventListener('wenlux:navigate', handleNavigation)
   }, [])
+
+  const ActivePage = pages[activePage] ?? DashboardPage
 
   return (
     <div className="flex min-h-screen bg-[#090d16] text-gray-200">
@@ -47,13 +71,13 @@ function App() {
         <div className="mb-8 flex min-h-20 items-center justify-center">
           {sidebarOpen ? (
             <img
-              src="/wenlux-pricer-logo.png"
+              src={`${import.meta.env.BASE_URL}wenlux-pricer-logo.png`}
               alt="WenLux Pricer"
               className="w-full max-w-[210px] max-h-32 object-contain"
             />
           ) : (
             <img
-              src="/wenlux-pricer-mark.png"
+              src={`${import.meta.env.BASE_URL}wenlux-pricer-mark.png`}
               alt="WenLux Pricer"
               className="h-12 w-12 object-contain"
             />
@@ -64,7 +88,7 @@ function App() {
           {sidebarOpen ? 'Workspace' : '•'}
         </p>
 
-        <nav className="space-y-2">
+        <nav aria-label="Principal" className="space-y-2">
           {navigation.map((item) => {
             const Icon = item.icon
             const selected = activePage === item.name
@@ -74,6 +98,7 @@ function App() {
                 key={item.name}
                 onClick={() => setActivePage(item.name)}
                 title={item.name}
+                aria-current={selected ? 'page' : undefined}
                 className={`flex w-full items-center gap-3 rounded-xl p-3 text-left text-sm transition ${
                   selected
                     ? 'border border-violet-500/20 bg-violet-600/15 text-violet-300'
@@ -87,18 +112,8 @@ function App() {
           })}
         </nav>
 
-        <div className="mt-auto space-y-2">
-          <button
-            onClick={() => setActivePage('Configurações')}
-            className="flex w-full items-center gap-3 rounded-xl p-3 text-sm text-gray-400 hover:bg-white/5"
-          >
-            <Settings size={19} />
-            {sidebarOpen && 'Configurações'}
-          </button>
-
-          <div className="border-t border-white/5 pt-4 text-xs text-gray-600">
-            {sidebarOpen && 'WenLux Pricer • v0.3.6'}
-          </div>
+        <div className="mt-auto border-t border-white/5 pt-4 text-xs text-gray-600">
+          {sidebarOpen && `WenLux Pricer • v${__APP_VERSION__}`}
         </div>
       </aside>
 
@@ -130,59 +145,12 @@ function App() {
         </header>
 
         <section className="p-6 md:p-10">
-          {activePage === 'Movimentações' ? (
-            <FinancePage />
-          ) : activePage === 'Dashboard' ? (
-            <DashboardPage />
-          ) : activePage === 'Precificação' ? (
-            <PricingPage />
-          ) : activePage === 'Equipamentos' ? (
-            <EquipmentPage />
-          ) : activePage === 'Manutenção' ? (
-            <MaintenancePage />
-          ) : activePage === 'Despesas' ? (
-            <ExpensesPage />
-          ) : activePage === 'Orçamentos' ? (
-            <BudgetsPage />
-          ) : activePage === 'Serviços' ? (
-            <ServicesPage />
-          ) : activePage === 'Metas e planejamento' ? (
-            <PlanningPage />
-          ) : (
-            <div className="rounded-2xl border border-white/5 bg-[#111827] p-8">
-              <h2 className="text-xl font-bold text-white">{activePage}</h2>
-              <p className="mt-2 text-gray-500">
-                Este módulo será desenvolvido nas próximas etapas.
-              </p>
-            </div>
-          )}
+          {/* key: ao trocar de tela o boundary é recriado, então um erro não "trava" a navegação. */}
+          <ErrorBoundary key={activePage}>
+            <ActivePage />
+          </ErrorBoundary>
         </section>
       </main>
-    </div>
-  )
-}
-
-function MetricCard({
-  title,
-  value,
-  description,
-  icon,
-}: {
-  title: string
-  value: string
-  description: string
-  icon: React.ReactNode
-}) {
-  return (
-    <div className="rounded-2xl border border-white/5 bg-[#111827] p-5">
-      <div className="mb-5 flex items-center justify-between">
-        <p className="text-sm text-gray-400">{title}</p>
-        <div className="rounded-lg bg-violet-500/10 p-2 text-violet-300">
-          {icon}
-        </div>
-      </div>
-      <h3 className="text-2xl font-bold text-white">{value}</h3>
-      <p className="mt-2 text-xs text-gray-500">{description}</p>
     </div>
   )
 }

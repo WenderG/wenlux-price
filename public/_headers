@@ -1,0 +1,8 @@
+# Cabeçalhos de segurança para hospedagens estáticas (Netlify, Cloudflare Pages).
+# Em outras hospedagens (Nginx, Apache, GitHub Pages…), configure os mesmos cabeçalhos no servidor.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import {
   Plus, Pencil, Trash2, BriefcaseBusiness, Clock, Package,
   Calculator, X, Layers3, Sparkles,
@@ -7,7 +7,13 @@ import {
   db, type Service, type Equipment, type EquipmentUsage,
   type PlanningSettings, type ServiceStage, type EffortLevel,
 } from '../../database/db'
-import { calculateServicePrice, DEFAULT_PLANNING_SETTINGS, parseDecimal } from '../../utils/pricing'
+import {
+  calculateEquipmentCost, calculateServicePrice, DEFAULT_PLANNING_SETTINGS, describeEquipmentIssues,
+  getEquipmentHourlyCost, legacyStages, MAX_STAGE_HOURS,
+} from '../../lib/pricing'
+import { currency, parseDecimal, tryParseDecimal } from '../../lib/format'
+import { deleteServiceSafely, getServiceDependents } from '../../database/repository'
+import { useDbData } from '../../lib/useDbData'
 
 interface StageForm {
   id: string
@@ -16,10 +22,6 @@ interface StageForm {
   complexity: EffortLevel
   specialization: EffortLevel
   responsibility: EffortLevel
-}
-
-function currency(value: number) {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
 function makeStage(): StageForm {
@@ -31,20 +33,6 @@ function makeStage(): StageForm {
     specialization: 'low',
     responsibility: 'low',
   }
-}
-
-function getEquipmentHourlyCost(item: Equipment) {
-  const hours = item.productiveHoursPerMonth ?? 0
-  if (hours <= 0 || item.usefulLifeMonths <= 0) return 0
-  return ((item.purchaseValue - item.residualValue) / item.usefulLifeMonths) / hours
-}
-
-function calculateEquipmentCost(usage: EquipmentUsage[] | undefined, equipmentList: Equipment[]) {
-  if (!usage) return 0
-  return usage.reduce((total, used) => {
-    const item = equipmentList.find((equipment) => equipment.id === used.equipmentId)
-    return item ? total + getEquipmentHourlyCost(item) * used.hours : total
-  }, 0)
 }
 
 function toStages(stages: StageForm[]): ServiceStage[] {
@@ -60,16 +48,6 @@ function toStages(stages: StageForm[]): ServiceStage[] {
     }))
 }
 
-function legacyStages(service: Service): ServiceStage[] {
-  if (service.stages?.length) return service.stages
-  return [{
-    id: 'legacy-stage', name: 'Execução do serviço', hours: service.estimatedHours,
-    complexity: service.complexityLevel ?? 'low',
-    specialization: service.specializationLevel ?? 'low',
-    responsibility: service.responsibilityLevel ?? 'low',
-  }]
-}
-
 const levelOptions: { value: EffortLevel; label: string }[] = [
   { value: 'low', label: 'Baixa' },
   { value: 'medium', label: 'Média' },
@@ -77,9 +55,6 @@ const levelOptions: { value: EffortLevel; label: string }[] = [
 ]
 
 export default function ServicesPage() {
-  const [services, setServices] = useState<Service[]>([])
-  const [equipmentList, setEquipmentList] = useState<Equipment[]>([])
-  const [settings, setSettings] = useState<PlanningSettings>(DEFAULT_PLANNING_SETTINGS)
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [name, setName] = useState('')
@@ -89,33 +64,15 @@ export default function ServicesPage() {
   const [equipmentUsage, setEquipmentUsage] = useState<Record<number, string>>({})
   const [error, setError] = useState('')
 
-  async function loadData() {
+  const { data, error: loadError, reload } = useDbData(async () => {
     const [serviceRecords, equipmentRecords, planning] = await Promise.all([
       db.services.orderBy('name').toArray(),
       db.equipment.orderBy('name').toArray(),
       db.planningSettings.get('main'),
     ])
-    setServices(serviceRecords)
-    setEquipmentList(equipmentRecords)
-    setSettings(planning ?? DEFAULT_PLANNING_SETTINGS)
-  }
-
-  useEffect(() => {
-    let active = true
-    async function loadInitialData() {
-      const [serviceRecords, equipmentRecords, planning] = await Promise.all([
-        db.services.orderBy('name').toArray(),
-        db.equipment.orderBy('name').toArray(),
-        db.planningSettings.get('main'),
-      ])
-      if (!active) return
-      setServices(serviceRecords)
-      setEquipmentList(equipmentRecords)
-      setSettings(planning ?? DEFAULT_PLANNING_SETTINGS)
-    }
-    void loadInitialData()
-    return () => { active = false }
-  }, [])
+    return { services: serviceRecords, equipmentList: equipmentRecords, settings: planning ?? DEFAULT_PLANNING_SETTINGS }
+  }, { services: [] as Service[], equipmentList: [] as Equipment[], settings: DEFAULT_PLANNING_SETTINGS as PlanningSettings })
+  const { services, equipmentList, settings } = data
 
   function resetForm() {
     setEditingId(null)
@@ -167,7 +124,8 @@ export default function ServicesPage() {
     .map(([id, hours]) => ({ equipmentId: Number(id), hours: parseDecimal(hours) })), [equipmentUsage])
 
   const normalizedStages = useMemo(() => toStages(stages), [stages])
-  const equipmentCost = calculateEquipmentCost(selectedUsage, equipmentList)
+  const equipmentResult = calculateEquipmentCost(selectedUsage, equipmentList)
+  const equipmentCost = equipmentResult.cost
   const calculation = calculateServicePrice({ stages: normalizedStages, equipmentCost, settings })
   const hasPlanning = settings.monthlyRemuneration > 0 && settings.productiveHoursPerMonth > 0
 
@@ -175,11 +133,22 @@ export default function ServicesPage() {
     event.preventDefault()
     setError('')
     if (!name.trim()) { setError('Informe o nome do serviço.'); return }
+    const namedStages = stages.filter((stage) => stage.name.trim() || stage.hours.trim())
+    for (const stage of namedStages) {
+      const hours = tryParseDecimal(stage.hours)
+      const label = stage.name.trim() || 'sem nome'
+      if (!stage.name.trim()) { setError('Dê um nome a todas as etapas preenchidas (ou remova a etapa vazia).'); return }
+      if (hours === null || hours <= 0) { setError(`Confira as horas da etapa “${label}”: informe um número maior que zero (ex.: 1,5).`); return }
+      if (hours > MAX_STAGE_HOURS) { setError(`As horas da etapa “${label}” parecem exageradas (máx. ${MAX_STAGE_HOURS} h). Confira o separador decimal: use vírgula para frações (1,5).`); return }
+    }
     if (normalizedStages.length === 0) {
       setError('Adicione ao menos uma etapa com nome e horas estimadas maiores que zero.')
       return
     }
-    const invalidUsage = Object.values(equipmentUsage).some((value) => parseDecimal(value) <= 0)
+    const invalidUsage = Object.values(equipmentUsage).some((value) => {
+      const hours = tryParseDecimal(value)
+      return hours === null || hours <= 0 || hours > MAX_STAGE_HOURS
+    })
     if (invalidUsage) { setError('Confira as horas de utilização dos equipamentos.'); return }
 
     const totalHours = normalizedStages.reduce((sum, stage) => sum + stage.hours, 0)
@@ -194,22 +163,31 @@ export default function ServicesPage() {
       if (editingId !== null) await db.services.put({ ...serviceData, id: editingId })
       else await db.services.add(serviceData)
       resetForm()
-      await loadData()
+      reload()
     } catch {
       setError('Não foi possível salvar o serviço.')
     }
   }
 
-  async function handleDelete(id: number) {
-    if (!window.confirm('Tem certeza que deseja excluir este serviço?')) return
-    await db.services.delete(id)
-    await loadData()
+  async function handleDelete(service: Service) {
+    if (service.id === undefined) return
+    try {
+      const { budgets } = await getServiceDependents(service.id)
+      const note = budgets > 0
+        ? `\n\n${budgets} orçamento(s) já emitido(s) com este serviço serão mantidos, apenas sem o vínculo com o cadastro.`
+        : ''
+      if (!window.confirm(`Excluir o serviço “${service.name}”?${note}`)) return
+      await deleteServiceSafely(service.id)
+      reload()
+    } catch {
+      setError('Não foi possível excluir o serviço.')
+    }
   }
 
   function priceForService(service: Service) {
     return calculateServicePrice({
       stages: legacyStages(service),
-      equipmentCost: calculateEquipmentCost(service.equipmentUsage, equipmentList),
+      equipmentCost: calculateEquipmentCost(service.equipmentUsage, equipmentList).cost,
       settings,
     })
   }
@@ -225,6 +203,8 @@ export default function ServicesPage() {
           {showForm ? <X size={18}/> : <Plus size={18}/>} {showForm ? 'Fechar formulário' : 'Novo serviço'}
         </button>
       </div>
+
+      {loadError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{loadError}</p>}
 
       {!hasPlanning && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-200">
@@ -283,7 +263,7 @@ export default function ServicesPage() {
               const selected = equipmentUsage[item.id!] !== undefined
               const hourlyCost = getEquipmentHourlyCost(item)
               return <div key={item.id} className="grid grid-cols-1 items-center gap-3 rounded-lg bg-slate-800 p-3 sm:grid-cols-[1fr_150px]">
-                <label className="flex items-center gap-3"><input type="checkbox" checked={selected} onChange={(e) => handleEquipmentChange(item.id!, e.target.checked ? '1' : '')} className="h-4 w-4 accent-violet-500"/><span><span className="block text-sm font-medium text-white">{item.name}</span><span className="text-xs text-gray-400">{item.category} · {currency(hourlyCost)}/h de depreciação</span>{item.productiveHoursPerMonth ? null : <span className="block text-xs text-amber-300">Horas produtivas não configuradas</span>}</span></label>
+                <label className="flex items-center gap-3"><input type="checkbox" checked={selected} onChange={(e) => handleEquipmentChange(item.id!, e.target.checked ? '1' : '')} className="h-4 w-4 accent-violet-500"/><span><span className="block text-sm font-medium text-white">{item.name}</span><span className="text-xs text-gray-400">{item.category} · {hourlyCost === null ? 'depreciação não calculável' : `${currency(hourlyCost)}/h de depreciação`}</span>{hourlyCost === null ? <span className="block text-xs text-amber-300">Configure vida útil e horas produtivas no equipamento</span> : null}</span></label>
                 {selected && <div><label className="mb-1 block text-xs text-gray-400">Horas de utilização</label><input type="text" inputMode="decimal" value={equipmentUsage[item.id!] ?? ''} onChange={(e) => handleEquipmentChange(item.id!, e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-violet-500"/></div>}
               </div>
             })}</div>}
@@ -296,6 +276,7 @@ export default function ServicesPage() {
               <div className="flex justify-between gap-3"><span className="text-gray-400">Mão de obra estimada</span><span className="text-white">{currency(calculation.laborCost)}</span></div>
               <div className="flex justify-between gap-3"><span className="text-gray-400">Rateio de custos fixos</span><span className="text-white">{currency(calculation.fixedCostAllocation)}</span></div>
               <div className="flex justify-between gap-3"><span className="text-gray-400">Depreciação dos equipamentos</span><span className="text-white">{currency(equipmentCost)}</span></div>
+              {equipmentResult.issues.length > 0 && <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200">{describeEquipmentIssues(equipmentResult.issues)} O custo e o preço estão subestimados.</p>}
               <div className="flex justify-between gap-3 border-t border-slate-700 pt-3"><span className="font-semibold text-white">Custo estimado</span><span className="font-bold text-violet-200">{currency(calculation.totalCost)}</span></div>
               {calculation.canCalculatePrice ? <>
                 <div className="flex justify-between gap-3"><span className="text-gray-400">Preço mínimo sustentável</span><span className="font-medium text-white">{currency(calculation.minimumPrice ?? 0)}</span></div>
@@ -317,9 +298,11 @@ export default function ServicesPage() {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">{services.map((service) => {
           const result = priceForService(service)
           const serviceStages = legacyStages(service)
+          const equipmentIssues = calculateEquipmentCost(service.equipmentUsage, equipmentList).issues
           return <div key={service.id} className="rounded-xl border border-slate-700 bg-slate-900 p-5">
-            <div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><div className="rounded-lg bg-violet-500/10 p-3 text-violet-300"><BriefcaseBusiness size={22}/></div><div><h3 className="font-semibold text-white">{service.name}</h3><p className="text-sm text-gray-400">{service.category}</p></div></div><div className="flex gap-1"><button onClick={() => handleEdit(service)} title="Editar serviço" className="rounded-lg p-2 text-gray-400 hover:bg-violet-500/10 hover:text-violet-300"><Pencil size={18}/></button><button onClick={() => service.id && handleDelete(service.id)} title="Excluir serviço" className="rounded-lg p-2 text-gray-500 hover:bg-red-500/10 hover:text-red-400"><Trash2 size={18}/></button></div></div>
+            <div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><div className="rounded-lg bg-violet-500/10 p-3 text-violet-300"><BriefcaseBusiness size={22}/></div><div><h3 className="font-semibold text-white">{service.name}</h3><p className="text-sm text-gray-400">{service.category}</p></div></div><div className="flex gap-1"><button onClick={() => handleEdit(service)} title="Editar serviço" className="rounded-lg p-2 text-gray-400 hover:bg-violet-500/10 hover:text-violet-300"><Pencil size={18}/></button><button onClick={() => void handleDelete(service)} title="Excluir serviço" className="rounded-lg p-2 text-gray-500 hover:bg-red-500/10 hover:text-red-400"><Trash2 size={18}/></button></div></div>
             {service.description && <p className="mt-4 text-sm text-gray-400">{service.description}</p>}
+            {equipmentIssues.length > 0 && <p className="mt-3 rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200">{describeEquipmentIssues(equipmentIssues)} O preço está subestimado — edite o serviço.</p>}
             <div className="mt-4 space-y-1">{serviceStages.map((stage) => <div key={stage.id} className="flex justify-between gap-3 text-xs text-gray-500"><span>{stage.name}</span><span>{stage.hours} h</span></div>)}</div>
             <div className="mt-4 grid grid-cols-2 gap-3"><div className="rounded-lg bg-slate-800 p-3"><p className="text-xs text-gray-500">Custo estimado</p><p className="mt-1 font-semibold text-white">{currency(result.totalCost)}</p></div><div className="rounded-lg bg-violet-500/10 p-3"><p className="text-xs text-violet-200">Preço recomendado</p><p className="mt-1 font-semibold text-violet-100">{result.suggestedPrice === null ? 'Configure o planejamento' : currency(result.suggestedPrice)}</p></div></div>
             <p className="mt-3 flex items-center gap-2 text-xs text-gray-500"><Clock size={13}/>{service.estimatedHours} horas totais <Sparkles size={13} className="ml-1"/> Cálculo baseado nas premissas atuais</p>

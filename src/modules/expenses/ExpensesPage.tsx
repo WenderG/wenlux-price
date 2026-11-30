@@ -1,24 +1,23 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { db, type Expense } from '../../database/db'
+import { currency, dateLabel, inMonth, localDate, localMonth } from '../../lib/format'
+import { useDbData } from '../../lib/useDbData'
 import { Wallet, Plus, Pencil, Trash2, X, CalendarDays, TrendingDown, ReceiptText } from 'lucide-react'
 
-const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
-const currency=(v:number)=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
-const dateLabel=(v:string)=>new Date(`${v}T00:00:00`).toLocaleDateString('pt-BR')
 const field='w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-white outline-none focus:border-violet-500'
 const categories=['Combustível','Marketing','Internet e telefone','Software e assinaturas','Aluguel','Energia elétrica','Material e insumos','Impostos e taxas','Alimentação','Transporte','Manutenção','Outros']
 export default function ExpensesPage(){
- const [items,setItems]=useState<Expense[]>([]),[month,setMonth]=useState(today().slice(0,7)),[typeFilter,setTypeFilter]=useState<'all'|'fixed'|'variable'>('all'),[categoryFilter,setCategoryFilter]=useState('all'),[showForm,setShowForm]=useState(false),[editingId,setEditingId]=useState<number|null>(null),[description,setDescription]=useState(''),[category,setCategory]=useState('Outros'),[amount,setAmount]=useState(''),[type,setType]=useState<'fixed'|'variable'>('variable'),[date,setDate]=useState(today()),[error,setError]=useState('')
- async function load(){setItems(await db.expenses.orderBy('date').reverse().toArray())}
- useEffect(()=>{void load()},[])
- const monthItems=useMemo(()=>items.filter(i=>i.date.startsWith(month)),[items,month])
+ const {data:items,error:loadError,reload}=useDbData(()=>db.expenses.orderBy('date').reverse().toArray(),[] as Expense[])
+ const [month,setMonth]=useState(localMonth()),[typeFilter,setTypeFilter]=useState<'all'|'fixed'|'variable'>('all'),[categoryFilter,setCategoryFilter]=useState('all'),[showForm,setShowForm]=useState(false),[editingId,setEditingId]=useState<number|null>(null),[description,setDescription]=useState(''),[category,setCategory]=useState('Outros'),[amount,setAmount]=useState(''),[type,setType]=useState<'fixed'|'variable'>('variable'),[date,setDate]=useState(localDate()),[actionError,setError]=useState('')
+ const error=loadError||actionError
+ const monthItems=useMemo(()=>items.filter(i=>inMonth(i.date,month)),[items,month])
  const filtered=monthItems.filter(i=>(typeFilter==='all'||i.type===typeFilter)&&(categoryFilter==='all'||i.category===categoryFilter))
  const total=monthItems.reduce((s,i)=>s+i.amount,0),fixedTotal=monthItems.filter(i=>i.type==='fixed').reduce((s,i)=>s+i.amount,0),variableTotal=monthItems.filter(i=>i.type==='variable').reduce((s,i)=>s+i.amount,0)
  const cats=[...new Set(items.map(i=>i.category))].sort()
- function reset(){setEditingId(null);setDescription('');setCategory('Outros');setAmount('');setType('variable');setDate(today());setError('');setShowForm(false)}
+ function reset(){setEditingId(null);setDescription('');setCategory('Outros');setAmount('');setType('variable');setDate(localDate());setError('');setShowForm(false)}
  function edit(i:Expense){setEditingId(i.id??null);setDescription(i.description);setCategory(i.category);setAmount(String(i.amount));setType(i.type);setDate(i.date);setError('');setShowForm(true)}
- async function submit(e:FormEvent){e.preventDefault();setError('');const val=Number(amount.replace(',','.'));if(!description.trim())return setError('Informe uma descrição.');if(!Number.isFinite(val)||val<=0)return setError('Informe um valor maior que zero.');if(!date)return setError('Informe a data.');const record:Expense={description:description.trim(),category,amount:val,type,date};try{if(editingId!==null)await db.expenses.update(editingId,record);else await db.expenses.add(record);reset();await load()}catch{setError('Não foi possível salvar a despesa.')}}
- async function remove(i:Expense){if(!window.confirm(`Excluir a despesa “${i.description}”?`))return;await db.expenses.delete(i.id!);await load()}
+ async function submit(e:FormEvent){e.preventDefault();setError('');const val=Number(amount);if(!description.trim())return setError('Informe uma descrição.');if(!Number.isFinite(val)||val<=0)return setError('Informe um valor maior que zero.');if(!date)return setError('Informe a data.');const record:Expense={description:description.trim(),category,amount:val,type,date};try{if(editingId!==null)await db.expenses.put({...record,id:editingId});else await db.expenses.add(record);reset();reload()}catch{setError('Não foi possível salvar a despesa.')}}
+ async function remove(i:Expense){if(i.id===undefined||!window.confirm(`Excluir a despesa “${i.description}”?`))return;try{await db.expenses.delete(i.id);setError('');reload()}catch{setError('Não foi possível excluir a despesa.')}}
  return <div className="space-y-6">
   <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><div><h1 className="text-2xl font-bold text-white">Despesas</h1><p className="mt-1 text-sm text-gray-400">Registre e acompanhe os gastos da operação da WenLux.</p></div><button onClick={()=>showForm?reset():(setError(''),setShowForm(true))} className="flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 py-2.5 font-medium text-white hover:bg-violet-500">{showForm?<X size={18}/>:<Plus size={18}/>} {showForm?'Fechar formulário':'Registrar despesa'}</button></div>
   <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900 p-4"><CalendarDays size={18} className="text-violet-300"/><label className="text-sm text-gray-300">Mês de referência</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"/></div>

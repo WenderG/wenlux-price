@@ -1,158 +1,83 @@
-# WenLux Pricer
+# WenLux Pricer v1.1.0
 
-Sistema interno de formação de preços e apoio à gestão operacional da WenLux.
+Aplicação web local para apoiar a precificação e a gestão operacional/financeira da WenLux.
 
-O WenLux Pricer combina planejamento financeiro, estimativa do esforço de cada serviço, custos de equipamentos e despesas operacionais para apoiar a definição de preços. O projeto está em desenvolvimento e seus parâmetros de cálculo devem ser calibrados com dados reais da operação.
+## Módulos
 
-## Funcionalidades disponíveis
+- Dashboard operacional com dados reais do banco local.
+- Metas e planejamento financeiro.
+- Cadastro de serviços e etapas.
+- Precificação com custos, rateio, depreciação e simulações.
+- Equipamentos e manutenção preventiva/corretiva.
+- Despesas fixas e variáveis (registro gerencial).
+- Orçamentos e status de negociação.
+- Movimentações de caixa e vínculo opcional com orçamento.
+- Análise de mercado com referências inseridas manualmente.
+- Relatórios mensais, CSV e auditoria básica de integridade.
+- Backup e restauração completa em JSON, com verificação de integridade e criptografia opcional por senha.
 
-- Interface administrativa responsiva com identidade visual própria.
-- Dashboard inicial.
-- Cadastro, edição e exclusão de equipamentos.
-- Registro de aquisição, vida útil, valor residual e horas produtivas.
-- Cálculo de depreciação mensal e por hora.
-- Cadastro e edição de serviços.
-- Divisão dos serviços em etapas de execução.
-- Estimativa de horas, complexidade, especialização e responsabilidade por etapa.
-- Associação de equipamentos e cálculo de depreciação utilizada.
-- Planejamento de remuneração, capacidade produtiva, custos fixos e metas de lucro.
-- Memória de cálculo com custo estimado, preço mínimo sustentável e preço recomendado.
-- Migração do banco local para incluir as configurações de planejamento, preservando as tabelas existentes.
+## Requisitos
 
-## Como a precificação funciona atualmente
-
-A remuneração mensal desejada é dividida pelas horas produtivas mensais para obter uma referência de custo-base por hora. Cada etapa do serviço aplica ajustes iniciais de esforço: nível médio acrescenta 5% e nível alto acrescenta 15% por critério (complexidade, especialização e responsabilidade).
-
-O custo estimado do serviço reúne:
-
-- Mão de obra estimada por etapa.
-- Rateio dos custos fixos conforme as horas produtivas.
-- Depreciação dos equipamentos associados ao serviço.
-
-O preço mínimo sustentável considera os percentuais de tributos e outros custos variáveis informados no planejamento. O preço recomendado também considera a margem desejada por serviço.
-
-**Importante:** os percentuais de esforço são parâmetros iniciais de modelagem, não uma tabela de mercado ou uma avaliação objetiva universal. Devem ser revistos à medida que a WenLux acumular dados de execução. O preço calculado não substitui pesquisa de mercado, análise de escopo ou orientação contábil.
-
-## Planejamento financeiro
-
-Na seção **Metas e planejamento**, podem ser configurados:
-
-- Remuneração mensal desejada.
-- Referência mínima de remuneração (opcional e ajustável pelo usuário).
-- Horas produtivas mensais.
-- Custos fixos mensais.
-- Meta de lucro mensal.
-- Margem de lucro desejada por serviço.
-- Percentuais estimados de tributos e outros custos variáveis.
-
-A referência de faturamento mensal é uma estimativa para cobrir remuneração, custos fixos e meta de lucro, considerando os percentuais informados. Ela não representa previsão de vendas nem substitui o acompanhamento do fluxo de caixa.
-
-## Tecnologias
-
-- React
-- TypeScript
-- Vite
-- Tailwind CSS
-- Dexie.js
-- IndexedDB
-- Lucide React
-
-## Armazenamento de dados
-
-O aplicativo utiliza IndexedDB por meio do Dexie.js. Os dados ficam armazenados localmente no navegador e não são sincronizados automaticamente entre dispositivos.
-
-A atualização do banco utiliza a versão 3 do Dexie. Ela mantém as tabelas existentes e, caso encontre configurações de planejamento salvas na tabela usada pela entrega anterior do Pricer, migra esses valores para a estrutura atual. Ainda assim, faça cópias de segurança periódicas dos dados do navegador quando o recurso de backup estiver disponível.
+Node.js 22.18 ou superior (LTS recente) e npm.
 
 ## Instalação e execução
 
-### Pré-requisitos
+1. Extraia o ZIP.
+2. Abra a pasta `wenlux-price` no terminal.
+3. Instale dependências:
 
-- Node.js compatível com a versão do Vite utilizada.
-- npm.
-- Git (opcional, para clonar o repositório).
+   ```bash
+   npm install
+   ```
 
-### 1. Clone o repositório
+4. Inicie o ambiente de desenvolvimento:
 
-```bash
-git clone URL_DO_REPOSITORIO
-```
+   ```bash
+   npm run dev
+   ```
 
-### 2. Entre na pasta
+5. Abra o endereço local mostrado no terminal.
 
-```bash
-cd wenlux-price
-```
-
-### 3. Instale as dependências
-
-```bash
-npm install
-```
-
-### 4. Inicie o ambiente de desenvolvimento
-
-```bash
-npm run dev
-```
-
-O Vite exibirá o endereço local, normalmente `http://localhost:5173`.
-
-### 5. Verifique a compilação
+Para validar o pacote de produção:
 
 ```bash
 npm run build
+npm run preview
 ```
 
-## Estrutura principal
+## Dados, backups e segurança
 
-```text
-wenlux-pricer/
-├── public/
-│   └── wenlux-pricer-mark.png
-├── src/
-│   ├── database/
-│   │   └── db.ts
-│   ├── modules/
-│   │   ├── equipment/
-│   │   ├── planning/
-│   │   └── services/
-│   ├── utils/
-│   │   └── pricing.ts
-│   ├── App.tsx
-│   ├── index.css
-│   └── main.tsx
-├── index.html
-├── package.json
-├── package-lock.json
-└── README.md
-```
+Os registros ficam no IndexedDB do navegador/computador (banco `WenLuxPriceDB`). Não há sincronização entre dispositivos nem backup automático na nuvem, e **o aplicativo nunca envia dados para a internet** (a política de segurança do build bloqueia qualquer requisição de rede).
 
-## Status
+- **Exportar backup**: salva um JSON completo com checksum SHA-256. Marque *Proteger com senha* para criptografar o arquivo (AES-256-GCM, chave derivada por PBKDF2 com 600 mil iterações). Não existe recuperação de senha.
+- **Restaurar backup**: o arquivo é validado registro a registro (tipos, limites, datas e valores permitidos) antes de qualquer alteração; se algo estiver inválido a restauração é recusada por inteiro. Uma cópia dos dados atuais é baixada automaticamente antes da substituição, que é atômica (tudo ou nada).
+- **Armazenamento persistente**: o app pede ao navegador para não apagar os dados quando faltar espaço. O status aparece em *Backup e configurações*.
+- O Dashboard avisa quando não há backup há mais de 30 dias.
+- Backups contêm dados de clientes e valores: não os envie a repositórios públicos (o `.gitignore` já ignora `wenlux-backup*.json`).
+- Exclusões que afetam outros registros (equipamento, serviço, orçamento) informam o impacto e são feitas em uma única transação, sem deixar registros órfãos.
 
-Em desenvolvimento. O módulo de despesas, orçamento, fluxo de caixa, análise de mercado e acompanhamento de resultados realizados ainda precisa ser integrado ao motor de precificação.
+### Hospedagem
 
----
+O build inclui a CSP como `<meta>`; `vite preview` envia cabeçalhos HTTP completos e `public/_headers` cobre Netlify/Cloudflare Pages. Em outros servidores, replique os cabeçalhos de `vite.config.ts` (principalmente `frame-ancestors 'none'`, que não funciona por `<meta>`). Sirva sempre por HTTPS.
 
-Desenvolvido para a **WenLux**.
+## Relatórios
 
-GitHub: [@WenderG](https://github.com/WenderG)
+Os CSVs podem ser abertos em Excel/LibreOffice. Os relatórios são gerenciais, não demonstrações contábeis oficiais. Movimentações de caixa e despesas cadastradas são mostradas separadamente para evitar somá-las em duplicidade. Rentabilidade de orçamentos é estimada a partir dos valores salvos e não significa lucro realizado ou recebimento.
 
+## Análise de mercado
 
-## Módulo de Manutenção (v0.3.2)
+As referências de concorrentes/preços são registros manuais. Não há coleta automática; escopo, qualidade, localidade, unidade e data devem ser considerados na comparação.
 
-Registre manutenções preventivas e corretivas por equipamento, agende datas, marque registros como concluídos, acompanhe atrasos e custos e consulte o histórico. Os registros são salvos localmente no IndexedDB (Dexie).
+## Scripts
 
+- `npm run dev` — ambiente local de desenvolvimento.
+- `npm run build` — checagem TypeScript e build de produção.
+- `npm run typecheck` — apenas a checagem de tipos (app e testes).
+- `npm run lint` — análise estática.
+- `npm test` — testes automatizados das regras de negócio (precificação, formatação, CSV e backup).
+- `npm run check` — typecheck + lint + testes.
+- `npm run preview` — visualizar build de produção.
 
-## Movimentações financeiras (v0.3.6)
+## Dica ao compartilhar o projeto
 
-Registre entradas e saídas efetivamente movimentadas, com data, categoria, descrição e filtro mensal. Entradas podem ser vinculadas opcionalmente a orçamentos aprovados, permitindo registrar pagamentos parciais sem converter aprovação automaticamente em receita. O saldo do período considera apenas os registros deste módulo. Evite duplicar saídas lançadas também no módulo Despesas.
-
-
-## v0.3.6 — Dashboard integrado
-
-- Dashboard conectado aos dados locais do Dexie.
-- Indicadores mensais de entradas, saídas e saldo do caixa.
-- Gráfico de fluxo de caixa dos últimos seis meses.
-- Indicadores de serviços, orçamentos aprovados/em negociação e manutenção pendente/atrasada.
-- Lista de atividades recentes e próximas manutenções.
-- Despesas cadastradas são exibidas separadamente das movimentações de caixa para evitar dupla contagem.
+Não inclua `node_modules/` no ZIP (são centenas de MB e contêm binários específicos do seu sistema operacional); basta rodar `npm install` no destino.

@@ -1,25 +1,23 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { db, type Budget, type Transaction } from '../../database/db'
+import { currency, dateLabel, inMonth, localDate, localMonth } from '../../lib/format'
+import { useDbData } from '../../lib/useDbData'
 import { ArrowDownLeft, ArrowUpRight, CalendarDays, CircleDollarSign, History, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 
-const today = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-const dateLabel = (value: string) => {
-  if (!value) return '—'
-  const d = new Date(`${value}T00:00:00`)
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString('pt-BR')
-}
 const field = 'w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white outline-none focus:border-violet-500'
 const incomeCategories = ['Recebimento de serviço', 'Adiantamento', 'Reembolso', 'Venda de equipamento', 'Outras entradas']
 const expenseCategories = ['Pagamento operacional', 'Compra de material', 'Transporte', 'Manutenção', 'Taxas e impostos', 'Outras saídas']
 
 export default function FinancePage() {
-  const [items, setItems] = useState<Transaction[]>([])
-  const [budgets, setBudgets] = useState<Budget[]>([])
-  const [month, setMonth] = useState(today().slice(0, 7))
+  const { data, error: loadError, reload } = useDbData(async () => {
+    const [transactions, budgetList] = await Promise.all([
+      db.transactions.orderBy('date').reverse().toArray(),
+      db.budgets.orderBy('date').reverse().toArray(),
+    ])
+    return { items: transactions, budgets: budgetList }
+  }, { items: [] as Transaction[], budgets: [] as Budget[] })
+  const { items, budgets } = data
+  const [month, setMonth] = useState(localMonth())
   const [typeFilter, setTypeFilter] = useState<'all' | Transaction['type']>('all')
   const [query, setQuery] = useState('')
   const [showForm, setShowForm] = useState(false)
@@ -28,21 +26,11 @@ export default function FinancePage() {
   const [amount, setAmount] = useState('')
   const [type, setType] = useState<Transaction['type']>('income')
   const [category, setCategory] = useState(incomeCategories[0])
-  const [date, setDate] = useState(today())
+  const [date, setDate] = useState(localDate())
   const [budgetId, setBudgetId] = useState('')
   const [error, setError] = useState('')
 
-  async function load() {
-    const [transactions, budgetList] = await Promise.all([
-      db.transactions.orderBy('date').reverse().toArray(),
-      db.budgets.orderBy('date').reverse().toArray(),
-    ])
-    setItems(transactions)
-    setBudgets(budgetList)
-  }
-  useEffect(() => { void load() }, [])
-
-  const monthItems = useMemo(() => items.filter(item => item.date.startsWith(month)), [items, month])
+  const monthItems = useMemo(() => items.filter(item => inMonth(item.date, month)), [items, month])
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('pt-BR')
     return monthItems.filter(item => (typeFilter === 'all' || item.type === typeFilter) && (!q || item.description.toLocaleLowerCase('pt-BR').includes(q) || item.category.toLocaleLowerCase('pt-BR').includes(q)))
@@ -52,7 +40,7 @@ export default function FinancePage() {
   const balance = income - outgoing
 
   function reset() {
-    setEditingId(null); setDescription(''); setAmount(''); setType('income'); setCategory(incomeCategories[0]); setDate(today()); setBudgetId(''); setError(''); setShowForm(false)
+    setEditingId(null); setDescription(''); setAmount(''); setType('income'); setCategory(incomeCategories[0]); setDate(localDate()); setBudgetId(''); setError(''); setShowForm(false)
   }
   function edit(item: Transaction) {
     setEditingId(item.id ?? null); setDescription(item.description); setAmount(String(item.amount)); setType(item.type); setCategory(item.category); setDate(item.date); setBudgetId(item.budgetId ? String(item.budgetId) : ''); setError(''); setShowForm(true)
@@ -68,14 +56,16 @@ export default function FinancePage() {
     if (!date) return setError('Informe a data da movimentação.')
     const record: Transaction = { description: description.trim(), amount: value, type, category, date, ...(type === 'income' && budgetId ? { budgetId: Number(budgetId) } : {}) }
     try {
-      if (editingId !== null) await db.transactions.update(editingId, record)
+      // `put` substitui o registro inteiro: ao desvincular o orçamento, o budgetId antigo some de verdade
+      // (com `update` ele permaneceria gravado).
+      if (editingId !== null) await db.transactions.put({ ...record, id: editingId })
       else await db.transactions.add(record)
-      reset(); await load()
+      reset(); reload()
     } catch { setError('Não foi possível salvar a movimentação.') }
   }
   async function remove(item: Transaction) {
     if (item.id === undefined || !window.confirm(`Excluir a movimentação “${item.description}”?`)) return
-    try { await db.transactions.delete(item.id); await load() } catch { setError('Não foi possível excluir a movimentação.') }
+    try { await db.transactions.delete(item.id); reload() } catch { setError('Não foi possível excluir a movimentação.') }
   }
   const linkedBudget = (id?: number) => budgets.find(b => b.id === id)
   const selectedBudget = budgets.find(b => b.id === Number(budgetId))
@@ -91,6 +81,8 @@ export default function FinancePage() {
       <Metric title="Saídas registradas" value={currency(outgoing)} icon={<ArrowUpRight size={19}/>} color="text-rose-300"/>
       <Metric title="Saldo do período" value={currency(balance)} icon={<CircleDollarSign size={19}/>} color={balance >= 0 ? 'text-violet-300' : 'text-rose-300'}/>
     </div>
+    {!showForm && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
+    {loadError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{loadError}</p>}
     {showForm && <form onSubmit={submit} className="space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5">
       <h2 className="font-semibold text-white">{editingId !== null ? 'Editar movimentação' : 'Novo registro'}</h2>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

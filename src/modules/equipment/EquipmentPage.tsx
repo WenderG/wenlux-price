@@ -1,6 +1,9 @@
-
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { db, type Equipment } from '../../database/db'
+import { deleteEquipmentCascade, getEquipmentDependents } from '../../database/repository'
+import { calculateDepreciation, MAX_HOURS_PER_MONTH } from '../../lib/pricing'
+import { currency, localDate } from '../../lib/format'
+import { useDbData } from '../../lib/useDbData'
 import {
   Plus,
   Trash2,
@@ -11,92 +14,30 @@ import {
   X,
 } from 'lucide-react'
 
-function currency(value: number) {
-  return value.toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  })
-}
-
-function getLocalDate() {
-  const today = new Date()
-  const year = today.getFullYear()
-  const month = String(today.getMonth() + 1).padStart(2, '0')
-  const day = String(today.getDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
-}
-
-function getDepreciation(item: Equipment) {
-  const monthlyDepreciation =
-    (item.purchaseValue - item.residualValue) /
-    item.usefulLifeMonths
-
-  const purchaseDate = new Date(`${item.purchaseDate}T00:00:00`)
-  const today = new Date()
-
-  let elapsedMonths =
-    (today.getFullYear() - purchaseDate.getFullYear()) * 12 +
-    today.getMonth() - purchaseDate.getMonth()
-
-  if (today.getDate() < purchaseDate.getDate()) {
-    elapsedMonths--
-  }
-
-  elapsedMonths = Math.max(0, elapsedMonths)
-
-  const totalDepreciation = Math.min(
-    monthlyDepreciation * elapsedMonths,
-    item.purchaseValue - item.residualValue,
-  )
-
-  const currentValue = Math.max(
-    item.residualValue,
-    item.purchaseValue - totalDepreciation,
-  )
-
-  const hours = item.productiveHoursPerMonth ?? 0
-
-  const depreciationPerHour =
-    hours > 0 ? monthlyDepreciation / hours : null
-
-  return {
-    monthlyDepreciation,
-    currentValue,
-    depreciationPerHour,
-  }
-}
-
 export default function EquipmentPage() {
-  const [equipment, setEquipment] = useState<Equipment[]>([])
+  const { data: equipment, error: loadError, reload } = useDbData(
+    () => db.equipment.orderBy('name').toArray(), [] as Equipment[],
+  )
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
 
   const [name, setName] = useState('')
   const [category, setCategory] = useState('Drone')
   const [purchaseValue, setPurchaseValue] = useState('')
-  const [purchaseDate, setPurchaseDate] = useState(getLocalDate())
+  const [purchaseDate, setPurchaseDate] = useState(localDate())
   const [usefulLifeMonths, setUsefulLifeMonths] = useState('36')
   const [residualValue, setResidualValue] = useState('0')
   const [productiveHoursPerMonth, setProductiveHoursPerMonth] = useState('')
   const [notes, setNotes] = useState('')
   const [error, setError] = useState('')
-
-  async function loadEquipment() {
-    const records = await db.equipment.orderBy('name').toArray()
-    setEquipment(records)
-  }
-
-  useEffect(() => {
-    loadEquipment()
-  }, [])
+  const [deleteError, setDeleteError] = useState('')
 
   function resetForm() {
     setEditingId(null)
     setName('')
     setCategory('Drone')
     setPurchaseValue('')
-    setPurchaseDate(getLocalDate())
+    setPurchaseDate(localDate())
     setUsefulLifeMonths('36')
     setResidualValue('0')
     setProductiveHoursPerMonth('')
@@ -165,8 +106,8 @@ export default function EquipmentPage() {
       return
     }
 
-    if (!Number.isInteger(usefulLife) || usefulLife <= 0) {
-      setError('A vida útil deve ser um número inteiro maior que zero.')
+    if (!Number.isInteger(usefulLife) || usefulLife <= 0 || usefulLife > 1200) {
+      setError('A vida útil deve ser um número inteiro de meses, entre 1 e 1200.')
       return
     }
 
@@ -175,6 +116,11 @@ export default function EquipmentPage() {
       productiveHours <= 0
     ) {
       setError('Informe as horas produtivas por mês.')
+      return
+    }
+
+    if (productiveHours > MAX_HOURS_PER_MONTH) {
+      setError(`Um mês tem no máximo ${MAX_HOURS_PER_MONTH} horas. Informe as horas realmente usadas em serviços.`)
       return
     }
 
@@ -191,27 +137,37 @@ export default function EquipmentPage() {
 
     try {
       if (editingId !== null) {
-        await db.equipment.update(editingId, updatedEquipment)
+        await db.equipment.put({ ...updatedEquipment, id: editingId })
       } else {
         await db.equipment.add(updatedEquipment)
       }
 
       resetForm()
-      await loadEquipment()
+      reload()
     } catch {
       setError('Não foi possível salvar o equipamento.')
     }
   }
 
-  async function handleDelete(id: number) {
-    const confirmed = window.confirm(
-      'Tem certeza que deseja excluir este equipamento?',
-    )
+  async function handleDelete(item: Equipment) {
+    if (item.id === undefined) return
 
-    if (!confirmed) return
+    try {
+      const { maintenance, services } = await getEquipmentDependents(item.id)
+      const effects = [
+        maintenance > 0 && `${maintenance} registro(s) de manutenção deste equipamento serão excluídos`,
+        services > 0 && `${services} serviço(s) deixarão de contar a depreciação dele (o custo e o preço sugerido desses serviços diminuirão)`,
+      ].filter(Boolean)
+      const note = effects.length ? `\n\nAtenção:\n• ${effects.join('\n• ')}.` : ''
 
-    await db.equipment.delete(id)
-    await loadEquipment()
+      if (!window.confirm(`Excluir o equipamento “${item.name}”?${note}`)) return
+
+      await deleteEquipmentCascade(item.id)
+      setDeleteError('')
+      reload()
+    } catch {
+      setDeleteError('Não foi possível excluir o equipamento.')
+    }
   }
 
   return (
@@ -240,6 +196,10 @@ export default function EquipmentPage() {
           {showForm ? 'Fechar formulário' : 'Novo equipamento'}
         </button>
       </div>
+
+      {(loadError || deleteError) && (
+        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{loadError || deleteError}</p>
+      )}
 
       {showForm && (
         <form
@@ -304,7 +264,7 @@ export default function EquipmentPage() {
               <input
                 type="date"
                 value={purchaseDate}
-                max={getLocalDate()}
+                max={localDate()}
                 onChange={(e) => setPurchaseDate(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-white outline-none focus:border-cyan-500"
               />
@@ -407,7 +367,7 @@ export default function EquipmentPage() {
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {equipment.map((item) => {
-            const depreciation = getDepreciation(item)
+            const depreciation = calculateDepreciation(item)
 
             return (
               <div
@@ -435,7 +395,7 @@ export default function EquipmentPage() {
                     </button>
 
                     <button
-                      onClick={() => item.id && handleDelete(item.id)}
+                      onClick={() => void handleDelete(item)}
                       title="Excluir equipamento"
                       className="rounded-lg p-2 text-gray-500 transition hover:bg-red-500/10 hover:text-red-400"
                     >

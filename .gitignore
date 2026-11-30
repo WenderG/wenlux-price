@@ -26,6 +26,9 @@ lerna-debug.log*
 *.sqlite3
 *.backup
 *.bak
+# Backups e relatórios exportados pelo app (contêm dados de clientes e valores)
+wenlux-backup*.json
+wenlux-relatorio*.csv
 
 # Arquivos locais
 *.local

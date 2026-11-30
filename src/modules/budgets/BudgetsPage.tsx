@@ -1,13 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { db, type Budget } from '../../database/db'
+import { deleteBudgetSafely, getBudgetDependents } from '../../database/repository'
+import { currency, dateLabel } from '../../lib/format'
+import { useDbData } from '../../lib/useDbData'
 import { FileText, Search, Send, Clock3, Trash2, CircleDollarSign, CalendarDays, BriefcaseBusiness } from 'lucide-react'
 
-const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-const dateLabel = (value: string) => {
-  if (!value) return '—'
-  const date = new Date(`${value}T00:00:00`)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('pt-BR')
-}
 const statuses: Record<Budget['status'], { label: string; color: string }> = {
   draft: { label: 'Rascunho', color: 'border-slate-600 bg-slate-700/30 text-slate-300' },
   sent: { label: 'Enviado', color: 'border-blue-500/30 bg-blue-500/10 text-blue-300' },
@@ -17,18 +14,13 @@ const statuses: Record<Budget['status'], { label: string; color: string }> = {
 const inputClass = 'rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-gray-200 outline-none focus:border-violet-500'
 
 export default function BudgetsPage() {
-  const [items, setItems] = useState<Budget[]>([])
+  const { data: items, loading, error: loadError, reload } = useDbData(
+    () => db.budgets.orderBy('date').reverse().toArray(), [] as Budget[],
+  )
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | Budget['status']>('all')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  async function load() {
-    try { setItems(await db.budgets.orderBy('date').reverse().toArray()); setError('') }
-    catch { setError('Não foi possível carregar os orçamentos.') }
-    finally { setLoading(false) }
-  }
-  useEffect(() => { void load() }, [])
+  const [actionError, setError] = useState('')
+  const error = loadError || actionError
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase('pt-BR')
@@ -47,13 +39,21 @@ export default function BudgetsPage() {
 
   async function updateStatus(item: Budget, status: Budget['status']) {
     if (item.id === undefined) return
-    try { await db.budgets.update(item.id, { status }); await load() }
+    try { await db.budgets.update(item.id, { status }); setError(''); reload() }
     catch { setError('Não foi possível atualizar o status do orçamento.') }
   }
   async function remove(item: Budget) {
-    if (item.id === undefined || !window.confirm(`Excluir o orçamento de ${item.client}?`)) return
-    try { await db.budgets.delete(item.id); await load() }
-    catch { setError('Não foi possível excluir o orçamento.') }
+    if (item.id === undefined) return
+    try {
+      const { transactions } = await getBudgetDependents(item.id)
+      const note = transactions > 0
+        ? `\n\n${transactions} movimentação(ões) de caixa ligada(s) a ele serão mantidas, apenas sem o vínculo.`
+        : ''
+      if (!window.confirm(`Excluir o orçamento de ${item.client}?${note}`)) return
+      await deleteBudgetSafely(item.id)
+      setError('')
+      reload()
+    } catch { setError('Não foi possível excluir o orçamento.') }
   }
 
   return <div className="space-y-6">

@@ -1,11 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Calculator, Save, Target, Wallet, Clock3, CircleHelp } from 'lucide-react'
 import { db, type PlanningSettings } from '../../database/db'
-import { calculateMonthlyRevenueReference, DEFAULT_PLANNING_SETTINGS, parseDecimal } from '../../utils/pricing'
-
-function currency(value: number) {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-}
+import { calculateMonthlyRevenueReference, DEFAULT_PLANNING_SETTINGS, MAX_HOURS_PER_MONTH } from '../../lib/pricing'
+import { currency, parseDecimal, tryParseDecimal } from '../../lib/format'
 
 function displayNumber(value: number) {
   return value === 0 ? '' : String(value)
@@ -81,6 +78,12 @@ export default function PlanningPage() {
     setError('')
     setSaved(false)
 
+    const invalidFields = (Object.keys(fields) as (keyof typeof fields)[])
+      .filter((name) => tryParseDecimal(fields[name]) === null)
+    if (invalidFields.length > 0) {
+      setError('Há campos com valor inválido. Use apenas números (ex.: 1.500,00 ou 6,5).')
+      return
+    }
     if (numeric.monthlyRemuneration <= 0) {
       setError('Informe uma remuneração mensal desejada maior que zero.')
       return
@@ -91,6 +94,14 @@ export default function PlanningPage() {
     }
     if (Object.values(numeric).some((value) => value < 0)) {
       setError('Os valores não podem ser negativos.')
+      return
+    }
+    if (numeric.productiveHoursPerMonth > MAX_HOURS_PER_MONTH) {
+      setError(`Um mês tem no máximo ${MAX_HOURS_PER_MONTH} horas. Informe as horas realmente dedicadas a serviços.`)
+      return
+    }
+    if (numeric.taxRate > 100 || numeric.variableCostRate > 100 || numeric.targetProfitMargin > 100) {
+      setError('Os percentuais não podem ser maiores que 100%.')
       return
     }
     if (numeric.taxRate + numeric.variableCostRate + numeric.targetProfitMargin >= 100) {

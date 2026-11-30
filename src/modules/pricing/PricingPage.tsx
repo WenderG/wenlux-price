@@ -8,71 +8,17 @@ import {
   db,
   type Service,
   type Equipment,
-  type EquipmentUsage,
   type PlanningSettings,
-  type ServiceStage,
 } from '../../database/db'
 import {
+  calculateEquipmentCost,
   calculateServicePrice,
   DEFAULT_PLANNING_SETTINGS,
-  parseDecimal,
-} from '../../utils/pricing'
-
-function currency(value: number) {
-  return value.toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  })
-}
-
-function localDate() {
-  const date = new Date()
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-function legacyStages(service: Service): ServiceStage[] {
-  if (service.stages?.length) return service.stages
-
-  return [{
-    id: 'legacy-stage',
-    name: 'Execução do serviço',
-    hours: service.estimatedHours,
-    complexity: service.complexityLevel ?? 'low',
-    specialization: service.specializationLevel ?? 'low',
-    responsibility: service.responsibilityLevel ?? 'low',
-  }]
-}
-
-function getEquipmentHourlyCost(item: Equipment) {
-  const hours = item.productiveHoursPerMonth ?? 0
-
-  if (hours <= 0 || item.usefulLifeMonths <= 0) return 0
-
-  return (
-    (item.purchaseValue - item.residualValue)
-    / item.usefulLifeMonths
-  ) / hours
-}
-
-function calculateEquipmentCost(
-  usage: EquipmentUsage[] | undefined,
-  equipmentList: Equipment[],
-) {
-  if (!usage) return 0
-
-  return usage.reduce((total, used) => {
-    const item = equipmentList.find(
-      (equipment) => equipment.id === used.equipmentId,
-    )
-
-    return item
-      ? total + getEquipmentHourlyCost(item) * used.hours
-      : total
-  }, 0)
-}
+  describeEquipmentIssues,
+  getEquipmentHourlyCost,
+  legacyStages,
+} from '../../lib/pricing'
+import { currency, localDate, parseDecimal, round2, tryParseDecimal } from '../../lib/format'
 
 function Field({
   label,
@@ -170,15 +116,11 @@ export default function PricingPage() {
     [selectedService],
   )
 
-  const equipmentDepreciation = useMemo(
-    () => selectedService
-      ? calculateEquipmentCost(
-          selectedService.equipmentUsage,
-          equipmentList,
-        )
-      : 0,
+  const equipmentResult = useMemo(
+    () => calculateEquipmentCost(selectedService?.equipmentUsage, equipmentList),
     [selectedService, equipmentList],
   )
+  const equipmentDepreciation = equipmentResult.cost
 
   const serviceSpecificCosts =
     Math.max(0, parseDecimal(travelCost))
@@ -220,16 +162,6 @@ export default function PricingPage() {
     settings.monthlyRemuneration > 0
     && settings.productiveHoursPerMonth > 0
 
-  const equipmentWithoutHours = selectedService?.equipmentUsage?.filter(
-    (usage) => {
-      const item = equipmentList.find(
-        (equipment) => equipment.id === usage.equipmentId,
-      )
-
-      return !item || !item.productiveHoursPerMonth
-    },
-  ) ?? []
-
   function resetQuote() {
     setClient('')
     setDescription('')
@@ -261,6 +193,16 @@ export default function PricingPage() {
       return
     }
 
+    const textFields = [travelCost, materialsCost, otherCost, customPrice]
+    if (textFields.some((value) => tryParseDecimal(value) === null)) {
+      setError('Há valores inválidos nos custos ou no preço personalizado. Use apenas números (ex.: 80,00).')
+      return
+    }
+    if ([travelCost, materialsCost, otherCost].some((value) => parseDecimal(value) < 0)) {
+      setError('Os custos específicos não podem ser negativos.')
+      return
+    }
+
     if (appliedPrice === null || appliedPrice <= 0) {
       setError('O preço do orçamento precisa ser maior que zero.')
       return
@@ -269,6 +211,13 @@ export default function PricingPage() {
     if (appliedPrice < (calculation.minimumPrice ?? 0)) {
       setError('O preço informado está abaixo do preço mínimo sustentável. Revise o valor antes de salvar.')
       return
+    }
+
+    if (equipmentResult.issues.length > 0) {
+      const proceed = window.confirm(
+        `${describeEquipmentIssues(equipmentResult.issues)}\n\nO custo e o preço deste orçamento estão subestimados. Salvar mesmo assim?`,
+      )
+      if (!proceed) return
     }
 
     setSaving(true)
@@ -291,13 +240,20 @@ export default function PricingPage() {
         serviceId: selectedService.id,
         client: client.trim(),
         description: budgetDescription,
-        estimatedCost: calculation.totalCost,
-        suggestedPrice: appliedPrice,
+        estimatedCost: round2(calculation.totalCost),
+        suggestedPrice: round2(appliedPrice),
         status: 'draft',
         date: localDate(),
       })
 
-      setSuccess('Orçamento salvo como rascunho com sucesso.')
+      // Limpa o formulário para evitar salvar o mesmo orçamento duas vezes por clique repetido.
+      setClient('')
+      setDescription('')
+      setTravelCost('')
+      setMaterialsCost('')
+      setOtherCost('')
+      setCustomPrice('')
+      setSuccess('Orçamento salvo como rascunho com sucesso. Acompanhe em Orçamentos.')
     } catch {
       setError('Não foi possível salvar o orçamento.')
     } finally {
@@ -508,7 +464,7 @@ export default function PricingPage() {
                           </div>
                           <div className="text-right">
                             <p className="text-sm font-medium text-white">
-                              {currency(hourlyCost * usage.hours)}
+                              {hourlyCost === null ? '—' : currency(hourlyCost * usage.hours)}
                             </p>
                             <p className="text-xs text-gray-500">
                               Depreciação
@@ -520,10 +476,11 @@ export default function PricingPage() {
                   </div>
                 )}
 
-                {equipmentWithoutHours.length > 0 && (
-                  <p className="mt-3 text-xs text-amber-300">
-                    Atenção: há equipamentos sem horas produtivas configuradas.
-                    A depreciação desses itens não está sendo contabilizada.
+                {equipmentResult.issues.length > 0 && (
+                  <p role="alert" className="mt-3 rounded-lg bg-amber-500/10 p-3 text-xs text-amber-200">
+                    {describeEquipmentIssues(equipmentResult.issues)}{' '}
+                    A depreciação desses itens NÃO está no custo, então o preço está subestimado.
+                    Corrija em Equipamentos ou edite o serviço.
                   </p>
                 )}
               </section>
